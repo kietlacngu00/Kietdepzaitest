@@ -1,0 +1,639 @@
+-- ============================================================
+-- FILE: fixlagandnhac.lua
+-- INTRO KIETDEPZAI + 4 SOUND + FIX LAG LITE -> 5s -> FIX LAG X1
+-- Không tải UI TurboLite. Chỉ lấy chức năng Fix Lag mức 1 và mức 2.
+-- ============================================================
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local SoundService = game:GetService("SoundService")
+local Lighting = game:GetService("Lighting")
+local RunService = game:GetService("RunService")
+
+local LocalPlayer = Players.LocalPlayer
+local coreGui = pcall(function()
+    return game:GetService("CoreGui").Name
+end) and game:GetService("CoreGui") or LocalPlayer:WaitForChild("PlayerGui")
+
+-- Màu ngẫu nhiên dùng cho intro
+local randomColor = Color3.fromRGB(
+    math.random(100, 255),
+    math.random(100, 255),
+    math.random(100, 255)
+)
+
+-- ============================================================
+-- 1. PHÁT NHẠC TUẦN TỰ: CHỜ BÀI HIỆN TẠI KẾT THÚC MỚI SANG BÀI SAU
+-- ============================================================
+
+local function PlaySoundAndWait(id)
+    local sound = Instance.new("Sound")
+    sound.Name = "KietDepZaiIntroSound"
+    sound.SoundId = "rbxassetid://" .. tostring(id)
+    sound.Volume = 3
+    sound.Parent = SoundService
+
+    local loaded = sound.IsLoaded
+    if not loaded then
+        local loadFinished = false
+        local loadConnection
+        loadConnection = sound.Loaded:Connect(function()
+            loaded = true
+            loadFinished = true
+            if loadConnection then
+                loadConnection:Disconnect()
+            end
+        end)
+
+        local elapsed = 0
+        while not loaded and elapsed < 30 do
+            task.wait(0.1)
+            elapsed = elapsed + 0.1
+        end
+
+        if loadConnection then
+            loadConnection:Disconnect()
+        end
+    end
+
+    if not loaded then
+        warn("Không tải được audio ID:", id)
+        sound:Destroy()
+        return false
+    end
+
+    local ended = false
+    local endedConnection = sound.Ended:Connect(function()
+        ended = true
+    end)
+
+    sound:Play()
+
+    -- Chờ đúng sự kiện Ended; giới hạn 5 phút để tránh treo nếu audio lỗi.
+    local elapsed = 0
+    while not ended and elapsed < 300 do
+        task.wait(0.1)
+        elapsed = elapsed + 0.1
+    end
+
+    if endedConnection then
+        endedConnection:Disconnect()
+    end
+
+    if not ended then
+        warn("Audio không phát xong trong thời gian chờ:", id)
+    end
+
+    sound:Destroy()
+    return ended
+end
+
+-- ============================================================
+-- 2. INTRO CHỮ KIETDEPZAI RƠI
+-- ============================================================
+
+local introGui = Instance.new("ScreenGui")
+introGui.Name = "KietIntroUI"
+introGui.IgnoreGuiInset = true
+introGui.ResetOnSpawn = false
+introGui.Parent = coreGui
+
+local bg = Instance.new("Frame")
+bg.Size = UDim2.new(1, 0, 1, 0)
+bg.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+bg.BorderSizePixel = 0
+bg.Parent = introGui
+
+local textStr = "kietdepzai"
+local letterWidth = 65
+local startX = -((#textStr * letterWidth) / 2) + (letterWidth / 2)
+local labels = {}
+
+for i = 1, #textStr do
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(0, letterWidth, 0, 100)
+    lbl.Position = UDim2.new(0.5, startX + (i - 1) * letterWidth, -0.3, 0)
+    lbl.AnchorPoint = Vector2.new(0.5, 0.5)
+    lbl.BackgroundTransparency = 1
+    lbl.Font = Enum.Font.GothamBlack
+    lbl.TextSize = 90
+    lbl.TextColor3 = randomColor
+    lbl.Text = string.sub(textStr, i, i)
+    lbl.Parent = bg
+    table.insert(labels, lbl)
+end
+
+task.spawn(function()
+    local dropInfo = TweenInfo.new(0.7, Enum.EasingStyle.Bounce, Enum.EasingDirection.Out)
+
+    for i, lbl in ipairs(labels) do
+        TweenService:Create(lbl, dropInfo, {
+            Position = UDim2.new(0.5, startX + (i - 1) * letterWidth, 0.5, 0)
+        }):Play()
+        task.wait(0.1)
+    end
+
+    task.wait(2)
+
+    TweenService:Create(bg, TweenInfo.new(1), {
+        BackgroundTransparency = 1
+    }):Play()
+
+    for _, lbl in ipairs(labels) do
+        TweenService:Create(lbl, TweenInfo.new(1), {
+            TextTransparency = 1
+        }):Play()
+    end
+
+    task.wait(1)
+    if introGui then
+        introGui:Destroy()
+    end
+end)
+
+-- ============================================================
+-- 3. BẢNG TIẾN TRÌNH + FPS COUNTER (DARK GLASS + NEON RGB)
+-- ============================================================
+
+task.wait(0.5)
+
+local TEXT_LOADING = "ĐANG TẢI HỆ THỐNG..."
+local TEXT_DONE = "HOÀN TẤT!"
+local RGB_SPEED = 90 -- độ xoay màu mỗi giây
+
+local RGB_SEQUENCE = ColorSequence.new({
+    ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 70, 110)),
+    ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 190, 60)),
+    ColorSequenceKeypoint.new(0.34, Color3.fromRGB(80, 255, 140)),
+    ColorSequenceKeypoint.new(0.51, Color3.fromRGB(50, 220, 255)),
+    ColorSequenceKeypoint.new(0.68, Color3.fromRGB(90, 120, 255)),
+    ColorSequenceKeypoint.new(0.84, Color3.fromRGB(205, 90, 255)),
+    ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 70, 110))
+})
+
+local rgbGradients = {}
+local uiTweens = {}
+local uiConnections = {}
+local uiCleaned = false
+
+local function New(className, properties, parent)
+    local object = Instance.new(className)
+    for name, value in pairs(properties) do
+        object[name] = value
+    end
+    object.Parent = parent
+    return object
+end
+
+local function AddCorner(parent, radius)
+    New("UICorner", { CornerRadius = UDim.new(0, radius) }, parent)
+end
+
+local function AddRGB(parent)
+    local gradient = New("UIGradient", { Color = RGB_SEQUENCE }, parent)
+    table.insert(rgbGradients, gradient)
+    return gradient
+end
+
+local function PlayTween(object, info, goal)
+    local tween = TweenService:Create(object, info, goal)
+    tween:Play()
+    return tween
+end
+
+-- Khung kính tối có viền RGB và quầng sáng nhẹ.
+local function CreateNeonPanel(name, width, height, parent)
+    local holder = New("Frame", {
+        Name = name,
+        Size = UDim2.new(0, width, 0, height),
+        BackgroundTransparency = 1
+    }, parent)
+
+    local glow = New("Frame", {
+        Size = UDim2.new(1, 4, 1, 4),
+        Position = UDim2.new(0, -2, 0, -2),
+        BackgroundTransparency = 1
+    }, holder)
+    AddCorner(glow, 14)
+    local glowStroke = New("UIStroke", {
+        Color = Color3.fromRGB(255, 255, 255),
+        Thickness = 4,
+        Transparency = 0.72
+    }, glow)
+    AddRGB(glowStroke)
+
+    local panel = New("Frame", {
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundColor3 = Color3.fromRGB(13, 15, 24),
+        BackgroundTransparency = 0.22,
+        BorderSizePixel = 0,
+        ZIndex = 2
+    }, holder)
+    AddCorner(panel, 12)
+    local stroke = New("UIStroke", {
+        Color = Color3.fromRGB(255, 255, 255),
+        Thickness = 1.5,
+        Transparency = 0.1
+    }, panel)
+    AddRGB(stroke)
+
+    return holder, panel, glowStroke
+end
+
+local fixGui = New("ScreenGui", {
+    Name = "KietFixLagProgress",
+    ResetOnSpawn = false,
+    IgnoreGuiInset = true,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    DisplayOrder = 10
+}, coreGui)
+
+-- Bảng tiến trình 330x42, giữa phía trên, cách mép 12 px.
+local progressHolder, progressPanel, progressGlow = CreateNeonPanel("Progress", 330, 42, fixGui)
+progressHolder.AnchorPoint = Vector2.new(0.5, 0)
+progressHolder.Position = UDim2.new(0.5, 0, 0, -60)
+local progressScale = New("UIScale", {}, progressHolder)
+
+local txt = New("TextLabel", {
+    Size = UDim2.new(1, -24, 0, 26),
+    Position = UDim2.new(0, 12, 0, 4),
+    BackgroundTransparency = 1,
+    Font = Enum.Font.GothamBold,
+    TextColor3 = Color3.fromRGB(240, 244, 255),
+    TextSize = 14,
+    Text = TEXT_LOADING,
+    ZIndex = 3
+}, progressPanel)
+
+local track = New("Frame", {
+    Size = UDim2.new(1, -28, 0, 3),
+    Position = UDim2.new(0, 14, 1, -9),
+    BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+    BackgroundTransparency = 0.88,
+    BorderSizePixel = 0,
+    ZIndex = 3
+}, progressPanel)
+AddCorner(track, 2)
+
+local fill = New("Frame", {
+    Size = UDim2.new(0, 0, 1, 0),
+    BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+    BorderSizePixel = 0,
+    ClipsDescendants = true,
+    ZIndex = 4
+}, track)
+AddCorner(fill, 2)
+New("UIGradient", { Color = RGB_SEQUENCE }, fill)
+
+-- Vệt sáng chạy dọc thanh tiến trình.
+local shine = New("Frame", {
+    Size = UDim2.new(0, 50, 1, 0),
+    Position = UDim2.new(0, -50, 0, 0),
+    BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+    BorderSizePixel = 0,
+    ZIndex = 5
+}, fill)
+New("UIGradient", {
+    Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 1),
+        NumberSequenceKeypoint.new(0.5, 0.15),
+        NumberSequenceKeypoint.new(1, 1)
+    })
+}, shine)
+
+-- FPS Counter góc trên bên phải.
+local fpsHolder, fpsPanel = CreateNeonPanel("FPS", 84, 28, fixGui)
+fpsHolder.AnchorPoint = Vector2.new(1, 0)
+
+local fpsText = New("TextLabel", {
+    Size = UDim2.new(1, 0, 1, 0),
+    BackgroundTransparency = 1,
+    Font = Enum.Font.GothamBold,
+    TextColor3 = Color3.fromRGB(240, 244, 255),
+    TextSize = 13,
+    Text = "-- FPS",
+    ZIndex = 3
+}, fpsPanel)
+
+-- Màn hình hẹp (điện thoại dọc): thu nhỏ bảng và đưa FPS xuống dưới.
+local function UpdateLayout()
+    local width = fixGui.AbsoluteSize.X
+    if width <= 0 then
+        return
+    end
+    progressScale.Scale = math.min(1, (width - 16) / 330)
+    fpsHolder.Position = UDim2.new(1, -12, 0, width < 550 and 62 or 19)
+end
+
+fpsHolder.Position = UDim2.new(1, -12, 0, 19)
+UpdateLayout()
+table.insert(uiConnections, fixGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(UpdateLayout))
+
+-- Animation dùng TweenService.
+table.insert(uiTweens, PlayTween(
+    progressHolder,
+    TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+    { Position = UDim2.new(0.5, 0, 0, 12) }
+))
+table.insert(uiTweens, PlayTween(
+    progressGlow,
+    TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+    { Transparency = 0.88 }
+))
+table.insert(uiTweens, PlayTween(
+    shine,
+    TweenInfo.new(1.3, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1),
+    { Position = UDim2.new(1, 0, 0, 0) }
+))
+
+local progressTween
+local function SetProgress(amount, duration, style)
+    if uiCleaned then
+        return
+    end
+    if progressTween then
+        progressTween:Cancel()
+    end
+    progressTween = PlayTween(
+        fill,
+        TweenInfo.new(duration, style or Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+        { Size = UDim2.new(amount, 0, 1, 0) }
+    )
+end
+
+-- Dọn toàn bộ UI. Không động đến kết nối của Fix Lag Lite.
+local function CleanupUI()
+    if uiCleaned then
+        return
+    end
+    uiCleaned = true
+
+    for _, connection in ipairs(uiConnections) do
+        connection:Disconnect()
+    end
+    for _, tween in ipairs(uiTweens) do
+        tween:Cancel()
+    end
+    if progressTween then
+        progressTween:Cancel()
+    end
+    table.clear(uiConnections)
+    table.clear(uiTweens)
+    table.clear(rgbGradients)
+    fixGui:Destroy()
+end
+
+-- Một kết nối RenderStepped duy nhất cho cả màu RGB và FPS.
+local frameCount = 0
+local lastFpsUpdate = os.clock()
+
+table.insert(uiConnections, RunService.RenderStepped:Connect(function()
+    if not fixGui.Parent then
+        CleanupUI()
+        return
+    end
+
+    local now = os.clock()
+    local rotation = (now * RGB_SPEED) % 360
+    for _, gradient in ipairs(rgbGradients) do
+        gradient.Rotation = rotation
+    end
+
+    frameCount = frameCount + 1
+    local passed = now - lastFpsUpdate
+    if passed >= 0.5 then
+        fpsText.Text = math.floor(frameCount / passed + 0.5) .. " FPS"
+        frameCount = 0
+        lastFpsUpdate = now
+    end
+end))
+
+-- ============================================================
+-- 4. FIX LAG MỨC 1: FIX LAG LITE
+-- Lấy chức năng gốc, bỏ phần tạo UI TurboLite.
+-- ============================================================
+
+local liteEnabled = false
+local liteConnections = {}
+local liteTiles = {}
+
+local function IsCharacterPart(instance)
+    local current = instance
+    while current do
+        if current:IsA("Model") and Players:GetPlayerFromCharacter(current) then
+            return true
+        end
+        current = current.Parent
+    end
+    return false
+end
+
+local function CreateFixLagTile(x, z, y)
+    local key = tostring(x) .. "_" .. tostring(z)
+    if liteTiles[key] then
+        return
+    end
+
+    local part = Instance.new("Part")
+    part.Name = "FixLagTile"
+    part.Size = Vector3.new(500, 10, 500)
+    part.Position = Vector3.new(x * 500, y, z * 500)
+    part.Anchored = true
+    part.CanCollide = true
+    part.Material = Enum.Material.Plastic
+    part.Color = Color3.fromRGB(163, 162, 165)
+    part.TopSurface = Enum.SurfaceType.Studs
+    part.BottomSurface = Enum.SurfaceType.Smooth
+    part.Parent = workspace
+    liteTiles[key] = part
+end
+
+local function RemoveFarFixLagTiles(centerX, centerZ)
+    for key, part in pairs(liteTiles) do
+        local xText, zText = key:match("(-?%d+)_(-?%d+)")
+        local x, z = tonumber(xText), tonumber(zText)
+
+        if x and z and (math.abs(x - centerX) > 1 or math.abs(z - centerZ) > 1) then
+            if part and part.Parent then
+                part:Destroy()
+            end
+            liteTiles[key] = nil
+        end
+    end
+end
+
+local function ApplyFixLagLite()
+    if liteEnabled then
+        return
+    end
+    liteEnabled = true
+
+    -- Giảm hiển thị vật thể/hiệu ứng ngoài nhân vật.
+    for _, descendant in ipairs(workspace:GetDescendants()) do
+        pcall(function()
+            if descendant:IsA("BasePart") and not IsCharacterPart(descendant)
+                and descendant.Name ~= "FixLagTile" then
+                descendant.Transparency = 1
+                descendant.CastShadow = false
+            end
+
+            if descendant:IsA("Decal") or descendant:IsA("Texture") then
+                descendant.Transparency = 1
+            end
+
+            if descendant:IsA("ParticleEmitter")
+                or descendant:IsA("Trail")
+                or descendant:IsA("Beam") then
+                descendant.Enabled = false
+            end
+        end)
+    end
+
+    -- Tạo các tile quanh người chơi theo logic Fix Lag Lite gốc.
+    table.insert(liteConnections, RunService.Heartbeat:Connect(function()
+        if not liteEnabled then
+            return
+        end
+
+        local character = LocalPlayer.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not root then
+            return
+        end
+
+        local tileX = math.floor(root.Position.X / 500)
+        local tileZ = math.floor(root.Position.Z / 500)
+        local tileY = root.Position.Y - 10
+
+        for xOffset = -1, 1 do
+            for zOffset = -1, 1 do
+                CreateFixLagTile(tileX + xOffset, tileZ + zOffset, tileY)
+            end
+        end
+
+        RemoveFarFixLagTiles(tileX, tileZ)
+    end))
+
+    -- Giữ nguyên hành vi Lite gốc: tắt va chạm các BasePart của nhân vật.
+    table.insert(liteConnections, RunService.Stepped:Connect(function()
+        if not liteEnabled then
+            return
+        end
+
+        local character = LocalPlayer.Character
+        if character then
+            for _, child in ipairs(character:GetChildren()) do
+                if child:IsA("BasePart") then
+                    child.CanCollide = false
+                end
+            end
+        end
+    end))
+end
+
+-- ============================================================
+-- 5. FIX LAG MỨC 2: FIX LAG X1
+-- Lấy đúng phần Fix Lag X1, không lấy UI.
+-- Lưu ý: thao tác này xóa trang phục/phụ kiện và một số MeshPart/map object.
+-- ============================================================
+
+local function ApplyFixLagX1()
+    -- Xóa Shirt, Pants, ShirtGraphic và Accessory trên nhân vật người chơi.
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player.Character then
+            for _, descendant in ipairs(player.Character:GetDescendants()) do
+                if descendant:IsA("Shirt")
+                    or descendant:IsA("Pants")
+                    or descendant:IsA("ShirtGraphic")
+                    or descendant:IsA("Accessory") then
+                    pcall(function()
+                        descendant:Destroy()
+                    end)
+                end
+            end
+        end
+    end
+
+    Lighting.FogEnd = 100000
+
+    for _, descendant in ipairs(Lighting:GetDescendants()) do
+        if descendant:IsA("Atmosphere") then
+            pcall(function()
+                descendant:Destroy()
+            end)
+        end
+    end
+
+    local removeNames = {
+        BigHouse = true,
+        Grass = true,
+        Tree = true,
+        Wood = true,
+        SmallHouse = true
+    }
+
+    for _, descendant in ipairs(workspace:GetDescendants()) do
+        pcall(function()
+            if descendant:IsA("MeshPart")
+                and not IsCharacterPart(descendant) then
+                descendant:Destroy()
+            elseif removeNames[descendant.Name]
+                and not IsCharacterPart(descendant) then
+                descendant:Destroy()
+            end
+        end)
+    end
+end
+
+-- ============================================================
+-- 6. CHẠY 4 BÀI NHẠC NỐI TIẾP -> FIX LAG LITE -> ĐỢI 5 GIÂY -> X1
+-- ============================================================
+
+task.spawn(function()
+    local musicIds = {
+        "4774526700",
+        "139289580459876",
+        "138037008354605",
+        "79435027345954"
+    }
+
+    for index, id in ipairs(musicIds) do
+        SetProgress(index * 0.17, 30)
+        local soundOk, soundError = pcall(PlaySoundAndWait, id)
+        if not soundOk then
+            warn("Audio error:", soundError)
+        end
+    end
+
+    SetProgress(0.75, 0.4)
+    local liteOk, liteError = pcall(ApplyFixLagLite)
+    if not liteOk then
+        warn("Fix Lag Lite error:", liteError)
+    end
+
+    SetProgress(0.93, 5, Enum.EasingStyle.Linear)
+    task.wait(5)
+
+    local x1Ok, x1Error = pcall(ApplyFixLagX1)
+    if not x1Ok then
+        warn("Fix Lag X1 error:", x1Error)
+    end
+
+    if not uiCleaned then
+        txt.Text = TEXT_DONE
+        txt.TextColor3 = Color3.fromRGB(90, 255, 150)
+        SetProgress(1, 0.4)
+    end
+    task.wait(2)
+
+    if not uiCleaned then
+        table.insert(uiTweens, PlayTween(
+            progressHolder,
+            TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+            { Position = UDim2.new(0.5, 0, 0, -60) }
+        ))
+        task.wait(0.3)
+    end
+
+    CleanupUI()
+end)
